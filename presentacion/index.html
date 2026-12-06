@@ -183,7 +183,12 @@ function vocesLatinas(){try{return speechSynthesis.getVoices().filter(v=>puntaje
 // Voz fija (pedido del usuario, 2026-12-06): Elena, español de Argentina. Si el equipo no la tiene, la mejor voz latina.
 function vozWeb(){const l=vocesLatinas();return l.find(v=>/Elena/i.test(v.name)&&/^es[-_]AR/i.test(v.lang))||l[0]||null}
 function hayVozLatina(){const v=vozWeb();return !!v&&puntaje(v)>=40}
-function decirWeb(txt,t){return new Promise(res=>{if(t!==token)return res();const u=new SpeechSynthesisUtterance(txt);const v=vozWeb();u.lang=v?v.lang:'es-AR';if(v)u.voice=v;u.rate=1;u.onend=u.onerror=()=>res();speechSynthesis.speak(u)})}
+// En Android la lista de voces puede llegar vacía: igual se habla, pidiendo español latino (es-US) y dejando que el
+// teléfono elija. Android a veces no avisa el fin de una frase: por eso hay un tiempo máximo estimado por frase.
+function decirWeb(txt,t){return new Promise(res=>{if(t!==token)return res();let listo=false;const fin=()=>{if(!listo){listo=true;clearTimeout(tope);res()}};
+  const u=new SpeechSynthesisUtterance(txt);const v=vozWeb();if(v){u.voice=v;u.lang=v.lang}else u.lang='es-US';u.rate=1;
+  u.onend=fin;u.onerror=fin;const tope=setTimeout(fin,Math.max(4000,txt.length*95+2500));
+  try{if(speechSynthesis.paused)speechSynthesis.resume();speechSynthesis.speak(u)}catch(e){fin()}})}
 async function narrar(i,t){const lines=S[i].n;
   if(modo==='tts'){try{await tts.speak(lines.map(text=>({text,language:'es-MX'})));return true}catch(e){if(e&&e.code==='viewer_stopped')return false;modo=('speechSynthesis' in window)?'web':'mudo'}}
   if(modo==='web'){for(const l of lines){if(t!==token)return false;await decirWeb(l,t)}return t===token}
@@ -194,9 +199,15 @@ function reproducir(){playing=true;botonPlay();correr()}
 function pausar(){playing=false;callar();botonPlay()}
 function ir(i){const seguia=playing;callar();mostrar(i);if(seguia)correr()}
 // Elena (o la mejor voz latina del navegador) primero; la voz de Claude solo si el navegador no tiene ninguna latina.
+// La primera frase tiene que salir en el mismo toque (Android y iPhone no dejan empezar a hablar después de esperar).
+// Con voz del navegador se arranca ya; la voz de Claude queda solo para navegadores sin voz y con una voz latina ausente.
 async function empezar(conAudio){$('#over').hidden=true;
-  if(conAudio){if(hayVozLatina())modo='web';else{try{const c=await Promise.race([window.claude?.use?.('tts'),dormir(1500)]);if(c){tts=c;modo='tts'}}catch(e){}if(modo!=='tts')modo=vozWeb()?'web':'mudo'}}
-  else modo='mudo';reproducir()}
+  if(conAudio&&'speechSynthesis' in window&&(hayVozLatina()||!tts)){modo='web';return reproducir()}
+  if(conAudio&&tts){modo='tts';return reproducir()}
+  if(conAudio){try{const c=await Promise.race([window.claude?.use?.('tts'),dormir(1500)]);if(c){tts=c;modo='tts'}}catch(e){}}
+  if(modo!=='tts')modo='mudo';reproducir()}
+(async()=>{try{const c=await window.claude?.use?.('tts');if(c)tts=c}catch(e){}})();
+try{speechSynthesis.onvoiceschanged=()=>{}}catch(e){}
 $('#empezar').onclick=()=>empezar(true);
 $('#sinAudio').onclick=()=>empezar(false);
 $('#play').onclick=()=>{if($('#over').hidden===false)return empezar(true);playing?pausar():reproducir()};
